@@ -3,7 +3,7 @@ members = ["server"]
 
 [package]
 name = "speedtester"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Measures download and upload speed to Ookla servers in several places"
 repository = "https://github.com/MrAdhit/speedtester"
