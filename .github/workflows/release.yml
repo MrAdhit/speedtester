@@ -1,0 +1,76 @@
+# Runs `cargo test` and builds release binaries for all five targets on `workflow_dispatch` and on
+# pushes of `v*` tags. Tag pushes also publish a GitHub release used by `run.sh` and `run.ps1`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest, extension: .exe }
+          # Linux targets use musl so binaries do not depend on the host distribution's C library.
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-latest }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROGRAM: speedtester-${{ matrix.target }}${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "${{ matrix.target }}"
+          rustup default stable
+
+      - name: Install the musl compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+
+      - name: Test
+        run: cargo test --locked --target "${{ matrix.target }}"
+
+      - name: Build
+        run: |
+          cargo build --locked --release --target "${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/speedtester${{ matrix.extension }}" "$PROGRAM"
+          "./$PROGRAM" --version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PROGRAM }}
+          path: ${{ env.PROGRAM }}
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: programs
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" programs/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
