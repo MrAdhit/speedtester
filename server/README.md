@@ -3,6 +3,26 @@
 `speedtester-server` is a TCP speed test server for [`speedtester`](../README.md). The server uses
 no configuration file and writes nothing to disk.
 
+## Run without installing
+
+The scripts below download the latest release binary into a temporary directory, run the binary with
+any arguments passed to the script, and delete the binary when the server stops. Press `Ctrl+C` to
+stop the server.
+
+Linux and macOS (`x86_64` and `aarch64`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MrAdhit/speedtester/main/server/run.sh | sh
+curl -fsSL https://raw.githubusercontent.com/MrAdhit/speedtester/main/server/run.sh | sh -s -- --listen 0.0.0.0:9000
+```
+
+Windows PowerShell (`x86_64`):
+
+```powershell
+irm https://raw.githubusercontent.com/MrAdhit/speedtester/main/server/run.ps1 | iex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MrAdhit/speedtester/main/server/run.ps1))) --listen 0.0.0.0:9000
+```
+
 ## Running the server
 
 Download the binary for your system from the
