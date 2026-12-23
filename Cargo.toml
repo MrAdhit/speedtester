@@ -1,9 +1,13 @@
+[workspace]
+members = ["server"]
+
 [package]
 name = "speedtester"
 version = "0.1.0"
 edition = "2024"
 description = "Measures download and upload speed to Ookla servers in several places"
 repository = "https://github.com/MrAdhit/speedtester"
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -14,7 +18,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 ureq = { version = "3.6.0", features = ["json"] }
 
-# Produce a smaller release binary because `run.sh` and `run.ps1` download it on every run.
+# Build a smaller release binary because `run.sh` and `run.ps1` download `speedtester` on each run.
 [profile.release]
 lto = true
 codegen-units = 1

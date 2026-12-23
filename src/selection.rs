@@ -8,8 +8,8 @@ use tokio::time::{Instant, timeout_at};
 use crate::connection::ServerConnection;
 use crate::directory::Server;
 
-/// Minimum number of leading candidates pinged when `2 * wanted` is smaller, leaving spare
-/// servers for latency selection and replacements.
+/// Minimum leading candidates pinged when `2 * wanted` is smaller, leaving spare servers for
+/// selection and replacements.
 const FEWEST_CANDIDATES: usize = 10;
 
 const PINGS_PER_SERVER: usize = 5;
@@ -21,11 +21,10 @@ pub struct ReachableServer {
 }
 
 /// Pings up to `FEWEST_CANDIDATES.max(2 * wanted)` leading candidates concurrently and returns
-/// those that respond, sorted by ascending latency.
+/// responding servers sorted by ascending latency.
 ///
-/// Once `wanted` servers have responded, `deadline` is capped at twice the elapsed time from
-/// `started` so close competitors can finish without waiting for unresponsive servers until
-/// `PING_TIMEOUT`.
+/// Once `wanted` servers respond, `deadline` is capped at `started + 2 * started.elapsed()` so
+/// nearby competitors can finish without waiting until `PING_TIMEOUT` for unresponsive servers.
 pub async fn rank_by_latency(candidates: Vec<Server>, wanted: usize) -> Vec<ReachableServer> {
     let started = Instant::now();
     let mut deadline = started + PING_TIMEOUT;

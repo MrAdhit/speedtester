@@ -1,9 +1,9 @@
-//! Measures download or upload speed to a single server until `StabilityDetector` returns a
-//! stable speed, `TIME_LIMIT` elapses, or `STALL_LIMIT` elapses without transferred bytes.
+//! Measures download or upload speed to one server until `StabilityDetector` returns a speed,
+//! `TIME_LIMIT` elapses, or `STALL_LIMIT` elapses with no bytes transferred.
 //!
-//! Each sample that exceeds the previous peak doubles the connection count up to
-//! `MOST_CONNECTIONS` unless `TIME_LIMIT` has already elapsed. Later samples therefore run with
-//! more connections than the peak unless the count is already at `MOST_CONNECTIONS`.
+//! Each sample strictly above the previous peak doubles `connection_count` up to `MOST_CONNECTIONS`
+//! unless `TIME_LIMIT` has elapsed. Samples after a peak therefore run with more connections than
+//! the peak unless `connection_count` is already `MOST_CONNECTIONS`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -20,22 +20,21 @@ use crate::stability::StabilityDetector;
 
 const MOST_CONNECTIONS: usize = 32;
 
-/// Each sample covers `ROUND_TRIPS_PER_SAMPLE` round trips, clamped between `SHORTEST_SAMPLE` and
-/// `LONGEST_SAMPLE` to avoid noisy short samples and slow high-latency tests.
+/// Each sample lasts `ROUND_TRIPS_PER_SAMPLE` round trips, clamped to limit noise on low-latency
+/// links and limit duration on high-latency links.
 const ROUND_TRIPS_PER_SAMPLE: u32 = 10;
 const SHORTEST_SAMPLE: Duration = Duration::from_millis(200);
 const LONGEST_SAMPLE: Duration = Duration::from_secs(1);
 
-/// Maximum duration of one direction's test before returning an unstable result.
+/// Duration after which `measure_speed` returns an unstable `Measurement`.
 const TIME_LIMIT: Duration = Duration::from_secs(15);
 
-/// Maximum duration with no transferred bytes before returning an error.
+/// Duration without transferred bytes after which `measure_speed` returns an error.
 const STALL_LIMIT: Duration = Duration::from_secs(5);
 
 const RECONNECT_DELAY: Duration = Duration::from_millis(200);
 
-/// Target number of confirmed upload chunks per connection in each sample, keeping per-chunk
-/// accounting granular.
+/// Target confirmed upload chunks per connection in each sample to keep byte updates frequent.
 const UPLOAD_CHUNKS_PER_SAMPLE: usize = 32;
 
 #[derive(Clone, Copy)]
@@ -47,16 +46,16 @@ pub enum Direction {
 #[derive(Clone, Copy)]
 pub struct Measurement {
     pub bits_per_second: f64,
-    /// `false` when `TIME_LIMIT` ended the test before `StabilityDetector` finished.
+    /// `false` when `TIME_LIMIT` ended the measurement before `StabilityDetector` stabilized.
     pub is_stable: bool,
-    /// Connection count used when the peak sample was recorded.
+    /// `connection_count` when the peak sample was recorded.
     pub connections_at_peak: usize,
 }
 
-/// Measures one direction's speed and passes each sample in bits per second to `on_sample`.
+/// Measures one direction and passes each sample in bits per second to `on_sample`.
 ///
-/// Samples taken before any byte has transferred are skipped. `starting_connections` must be at
-/// least `1`.
+/// Samples before the first transferred byte are skipped. `starting_connections` must be at least
+/// `1`.
 pub async fn measure_speed(
     host: &str,
     latency: Duration,
@@ -69,7 +68,7 @@ pub async fn measure_speed(
         upload_chunk_bytes: AtomicUsize::new(SMALLEST_UPLOAD_CHUNK_BYTES),
     });
 
-    // Dropping `transfers` aborts all connection tasks and closes their sockets.
+    // Dropping `transfers` aborts spawned connection tasks and closes their sockets.
     let mut transfers = JoinSet::new();
     let add_connections = |transfers: &mut JoinSet<()>, count: usize| {
         for _ in 0..count {
@@ -81,7 +80,7 @@ pub async fn measure_speed(
         }
     };
 
-    // Open the first connection directly so connection failures return an error.
+    // Open the first connection directly so initial connection failures return an error.
     let first_connection = ServerConnection::open(host).await?;
     transfers.spawn(keep_transferring(
         first_connection,
@@ -161,8 +160,7 @@ fn upload_chunk_bytes(bytes_per_sample: u64, connection_count: usize) -> usize {
     chunk_bytes.clamp(SMALLEST_UPLOAD_CHUNK_BYTES, LARGEST_UPLOAD_CHUNK_BYTES)
 }
 
-/// Opens an extra connection and transfers on it, ignoring open errors so the test continues with
-/// existing connections.
+/// Opens an extra connection and ignores open failures so existing connections continue.
 async fn connect_and_transfer(host: String, direction: Direction, progress: Arc<TransferProgress>) {
     if let Ok(connection) = ServerConnection::open(&host).await {
         keep_transferring(connection, host, direction, progress).await;
@@ -176,8 +174,8 @@ async fn keep_transferring(
     progress: Arc<TransferProgress>,
 ) {
     loop {
-        // Ignore transfer errors and reconnect. If the server stays unreachable, `STALL_LIMIT`
-        // ends the test.
+        // Ignore transfer errors and reconnect. If no bytes transfer, `STALL_LIMIT` returns an
+        // error.
         let _ = match direction {
             Direction::Download => connection.download(&progress).await,
             Direction::Upload => connection.upload(&progress).await,

@@ -1,4 +1,4 @@
-//! Discovers reachable servers for each place and runs their speed tests sequentially.
+//! Discovers reachable servers for each `Place` and tests each place sequentially.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -18,20 +18,19 @@ pub struct TestPlan {
     pub skip_repeated_cities: bool,
 }
 
-/// Discovery result for one place, with `Ok` servers sorted by ascending latency.
+/// `Ok` servers are sorted by ascending latency.
 struct PlaceServers {
     place_name: String,
     servers: Result<Vec<ReachableServer>>,
 }
 
-/// Connection counts passed to the next test in each direction from the previous test's peak
-/// sample.
+/// Connection counts from the peak sample of the previous finished measurement in each direction.
 struct StartingConnections {
     download: usize,
     upload: usize,
 }
 
-/// Discovers servers for `plan`, replaces `results`, and tests each place sequentially.
+/// Discovers servers for `plan`, replaces `results`, and tests each server sequentially.
 pub async fn run_tests(plan: TestPlan, results: Arc<Results>) {
     let mut places = find_all_servers(plan.places, plan.servers_per_place).await;
     if plan.skip_repeated_cities {
@@ -43,7 +42,7 @@ pub async fn run_tests(plan: TestPlan, results: Arc<Results>) {
         .flat_map(|place| initial_rows(place, plan.servers_per_place));
     results.replace_all(rows.collect());
 
-    // Run tests sequentially so concurrent transfers do not share the link bandwidth.
+    // Run tests sequentially so concurrent transfers do not share link bandwidth.
     let mut connections = StartingConnections {
         download: 1,
         upload: 1,
@@ -61,7 +60,7 @@ pub async fn run_tests(plan: TestPlan, results: Arc<Results>) {
     }
 }
 
-/// Runs server discovery and latency checks for all places concurrently before testing begins.
+/// Runs server search and latency checks for all places concurrently before testing begins.
 async fn find_all_servers(places: Vec<Place>, servers_per_place: usize) -> Vec<PlaceServers> {
     let searches: Vec<_> = places
         .into_iter()
@@ -89,9 +88,13 @@ async fn find_reachable_servers(
     place: Place,
     servers_per_place: usize,
 ) -> Result<Vec<ReachableServer>> {
-    let candidates = tokio::task::spawn_blocking(move || find_servers(&place)).await??;
+    let candidates = tokio::task::spawn_blocking(move || find_servers(place)).await??;
+    let is_only_candidate = candidates.len() == 1;
     let servers = rank_by_latency(candidates, servers_per_place).await;
     if servers.is_empty() {
+        if is_only_candidate {
+            bail!("the server did not answer");
+        }
         bail!("none of the servers answered");
     }
     Ok(servers)
@@ -100,7 +103,7 @@ async fn find_reachable_servers(
 fn remove_repeated_cities(places: &mut Vec<PlaceServers>) {
     let mut seen_cities = HashSet::new();
     places.retain(|place| match &place.servers {
-        Ok(servers) => seen_cities.insert(servers[0].server.location()),
+        Ok(servers) => seen_cities.insert(servers[0].server.location.clone()),
         Err(_) => true,
     });
 }
@@ -122,15 +125,14 @@ fn initial_rows(place: &PlaceServers, servers_per_place: usize) -> Vec<ServerRes
 
 fn waiting_row(server: &ReachableServer) -> ServerResult {
     ServerResult {
-        location: server.server.location(),
+        location: server.server.location.clone(),
         server: server.server.sponsor.clone(),
         latency: Some(server.latency),
         ..ServerResult::default()
     }
 }
 
-/// Tests `servers` in consecutive rows starting at `first_row`, substituting the next entry from
-/// `replacements` whenever a server fails.
+/// Tests `servers` starting at `first_row`, substituting from `replacements` on errors.
 async fn test_place(
     servers: Vec<ReachableServer>,
     replacements: Vec<ReachableServer>,

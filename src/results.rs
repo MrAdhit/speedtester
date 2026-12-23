@@ -1,4 +1,4 @@
-//! Shared result rows updated by `runner` and read by `ui` or plain-text output.
+//! Result rows updated by `runner` and read by `ui` or `crate::print_as_plain_text`.
 
 use std::fmt;
 use std::sync::{Mutex, MutexGuard};
@@ -38,10 +38,10 @@ impl fmt::Display for Speed {
     }
 }
 
-/// One output row for either a server or a place that failed before testing.
+/// One output row for a server or for a place that failed before testing.
 #[derive(Clone, Default)]
 pub struct ServerResult {
-    /// Server `"{city}, {country_code}"`, or the place name before server selection finishes.
+    /// `Server::location`, or the `Place` text before server selection finishes.
     pub location: String,
     pub server: String,
     pub latency: Option<Duration>,

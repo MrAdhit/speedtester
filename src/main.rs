@@ -19,7 +19,7 @@ use results::{Results, ServerResult, UNSTABLE_NOTE};
 use runner::TestPlan;
 use ui::Outcome;
 
-/// Places tested after `Place::Closest` when no `PLACE` arguments are given.
+/// Tested after `Place::Closest` when no `PLACE` arguments are given.
 const DEFAULT_PLACES: [&str; 6] = [
     "Singapore",
     "Tokyo, JP",
@@ -29,18 +29,21 @@ const DEFAULT_PLACES: [&str; 6] = [
     "São Paulo, BR",
 ];
 
-/// Exit status returned when the user quits early, matching `SIGINT` (`128 + 2`).
+/// Matches `SIGINT` (`128 + 2`) when the user quits early.
 const EXIT_CODE_INTERRUPTED: i32 = 130;
 
-/// Measure download and upload speed to Ookla servers in one or more places.
+/// Measure download and upload speed to Ookla servers or to a speedtester-server
 #[derive(Parser)]
 #[command(version)]
 struct Arguments {
-    /// Cities or countries to test, for example: Tokyo "New York" Germany "Sydney, AU"
+    /// Cities, countries, or server addresses in host:port format
     ///
-    /// When omitted, tests the closest servers and Singapore, Tokyo, Sydney, Frankfurt, New York,
-    /// and São Paulo. Later default places are skipped if their lowest-latency server is in the
-    /// same city and country code as an earlier place.
+    /// Example: Tokyo "New York" Germany "Sydney, AU" speed.example.com:8080
+    ///
+    /// When omitted, tests the closest servers, then Singapore, "Tokyo, JP", "Sydney, AU",
+    /// "Frankfurt, DE", "New York, US", and "São Paulo, BR". A later default place is skipped when
+    /// its lowest-latency server has the same city and country code as an earlier place's
+    /// lowest-latency server.
     #[arg(value_name = "PLACE")]
     places: Vec<String>,
 
@@ -63,7 +66,11 @@ async fn main() -> Result<ExitCode> {
         let default_places = DEFAULT_PLACES.map(|name| Place::Named(name.to_owned()));
         [Place::Closest].into_iter().chain(default_places).collect()
     } else {
-        arguments.places.into_iter().map(Place::Named).collect()
+        arguments
+            .places
+            .into_iter()
+            .map(Place::from_argument)
+            .collect()
     };
     let servers_per_place = usize::from(arguments.servers);
     let most_rows = places.len() * servers_per_place;
@@ -78,8 +85,8 @@ async fn main() -> Result<ExitCode> {
 
     if stdin().is_terminal() && stdout().is_terminal() {
         if ui::show_until_finished(&results, most_rows, &tests)? == Outcome::Quit {
-            // Exit immediately instead of returning so the Tokio runtime does not wait for active
-            // blocking server searches to finish.
+            // Exit directly so the Tokio runtime does not wait for running blocking server
+            // searches to finish.
             exit(EXIT_CODE_INTERRUPTED);
         }
         tests.await?;

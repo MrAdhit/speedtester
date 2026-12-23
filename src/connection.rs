@@ -1,11 +1,11 @@
 //! Client for the line-based TCP protocol used by Ookla speed test servers.
 //!
-//! Commands sent by this module:
+//! Commands sent by `ServerConnection`:
 //!
-//! - `PING <number>\n`: expects a response line starting with `PONG`.
-//! - `DOWNLOAD <bytes>\n`: reads raw response bytes until the connection closes.
-//! - `UPLOAD <bytes> 0\n`: followed by payload bytes and a trailing `\n` so the command line and
-//!   body total `<bytes>`. Each response line starts with `OK <confirmed_bytes>`.
+//! - `PING <number>\n`: expects an answer line starting with `PONG`.
+//! - `DOWNLOAD <bytes>\n`: reads raw bytes until the connection closes or fails.
+//! - `UPLOAD <bytes> 0\n`: followed by content bytes and a trailing `\n` so the command line and
+//!   content total `<bytes>`. Each answer line starts with `OK <confirmed_bytes>`.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -20,20 +20,20 @@ use tokio::time::timeout;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RECEIVE_BUFFER_BYTES: usize = 256 * 1024;
 
-/// Large enough that the server keeps sending until the caller closes the connection.
+/// Large enough that the server keeps sending until the client closes the connection.
 const DOWNLOAD_REQUEST_BYTES: u64 = 100_000_000_000;
 
 pub const SMALLEST_UPLOAD_CHUNK_BYTES: usize = 4 * 1024;
 pub const LARGEST_UPLOAD_CHUNK_BYTES: usize = 1024 * 1024;
 
-/// Random ASCII alphanumeric bytes so proxies or links cannot compress the upload payload.
+/// Random ASCII alphanumeric bytes so links or proxies cannot compress upload content.
 static UPLOAD_CONTENT: LazyLock<Vec<u8>> = LazyLock::new(|| {
     (0..LARGEST_UPLOAD_CHUNK_BYTES)
         .map(|_| fastrand::alphanumeric() as u8)
         .collect()
 });
 
-/// Shared byte counter and upload chunk size updated across all connections in one test.
+/// Byte counter and upload chunk size shared across all connections in one measurement.
 pub struct TransferProgress {
     pub bytes: AtomicU64,
     pub upload_chunk_bytes: AtomicUsize,
@@ -53,8 +53,8 @@ impl ServerConnection {
         Ok(Self { stream })
     }
 
-    /// Sends `ping_count` sequential pings and returns the median round-trip time (upper middle
-    /// when `ping_count` is even).
+    /// Returns the median round-trip time (upper middle when `ping_count` is even). The caller
+    /// enforces any timeout.
     pub async fn measure_latency(self, ping_count: usize) -> Result<Duration> {
         let mut stream = BufReader::new(self.stream);
         let mut round_trips = Vec::with_capacity(ping_count);
@@ -77,7 +77,7 @@ impl ServerConnection {
         Ok(round_trips[ping_count / 2])
     }
 
-    /// Streams download bytes into `progress.bytes` until the connection closes or fails.
+    /// Reads download bytes into `progress.bytes` until the connection closes or fails.
     pub async fn download(mut self, progress: &TransferProgress) -> Result<()> {
         let request = format!("DOWNLOAD {DOWNLOAD_REQUEST_BYTES}\n");
         self.stream.write_all(request.as_bytes()).await?;
@@ -93,9 +93,8 @@ impl ServerConnection {
     }
 
     /// Uploads chunks until the connection closes or fails, counting only bytes confirmed by `OK`
-    /// lines from the server.
-    ///
-    /// Counting bytes written to the socket would include data still queued in the OS send buffer.
+    /// lines. Counting bytes written to the socket would include data still queued in the OS send
+    /// buffer.
     pub async fn upload(self, progress: &TransferProgress) -> Result<()> {
         let (receiver, sender) = self.stream.into_split();
         tokio::try_join!(

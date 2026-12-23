@@ -1,7 +1,7 @@
-//! Detects when a sequence of speed samples has stabilized.
+//! Detects when a sequence of speed samples stabilizes.
 //!
-//! Any sample strictly above `peak` becomes the new `peak` and clears `samples_since_peak`. Once
-//! `SAMPLES_UNDER_PEAK_WHEN_STABLE` consecutive samples stay at or below `peak`, the detector
+//! A sample strictly above `peak` becomes the new `peak` and clears `samples_since_peak`. Once
+//! `SAMPLES_UNDER_PEAK_WHEN_STABLE` consecutive samples stay at or below `peak`, `add_sample`
 //! returns the mean of `peak` and those samples.
 
 const SAMPLES_UNDER_PEAK_WHEN_STABLE: usize = 3;
@@ -13,7 +13,8 @@ pub struct StabilityDetector {
 }
 
 impl StabilityDetector {
-    /// Records `speed` and returns the final mean once stabilization completes.
+    /// Returns `Some(mean)` once `SAMPLES_UNDER_PEAK_WHEN_STABLE` consecutive samples stay at or
+    /// below `peak`.
     pub fn add_sample(&mut self, speed: f64) -> Option<f64> {
         if speed > self.peak {
             self.peak = speed;
@@ -26,12 +27,10 @@ impl StabilityDetector {
         is_stable.then(|| self.average_since_peak())
     }
 
-    /// Returns whether no samples have been recorded since the current `peak`.
     pub fn is_at_peak(&self) -> bool {
         self.samples_since_peak.is_empty()
     }
 
-    /// Returns the mean of `peak` and all samples recorded after `peak`.
     pub fn average_since_peak(&self) -> f64 {
         let sum = self.peak + self.samples_since_peak.iter().sum::<f64>();
         sum / (1 + self.samples_since_peak.len()) as f64
@@ -42,7 +41,6 @@ impl StabilityDetector {
 mod tests {
     use super::*;
 
-    /// Feeds `samples` into a detector and returns `(sample_count, result)` if it stabilizes.
     fn run(samples: &[f64]) -> Option<(usize, f64)> {
         let mut detector = StabilityDetector::default();
         samples

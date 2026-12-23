@@ -32,9 +32,8 @@ pub enum Outcome {
     Quit,
 }
 
-/// Draws `results` until `tests` finishes or the user presses `Ctrl+C`, `q`, or `Esc`.
-///
-/// Reserves space for at most `most_rows` result rows.
+/// Draws `results` until `tests` finishes or the user presses `Ctrl+C`, `q`, or `Esc`. Reserves
+/// space for up to `most_rows` result rows.
 pub fn show_until_finished(
     results: &Results,
     most_rows: usize,
@@ -49,9 +48,8 @@ pub fn show_until_finished(
     let outcome = redraw_until_finished(&mut terminal, results, tests);
     let last_draw = leave_results_on_screen(&mut terminal, &results.lock());
 
-    // Call `disable_raw_mode` instead of `ratatui::restore` because `try_init_with_options` with
-    // `Viewport::Inline` never enters the alternate screen, and `ratatui::restore` sends
-    // `LeaveAlternateScreen`.
+    // Use `disable_raw_mode` instead of `ratatui::restore` because `Viewport::Inline` never enters
+    // the alternate screen, whereas `ratatui::restore` sends `LeaveAlternateScreen`.
     disable_raw_mode()?;
     last_draw?;
     outcome
@@ -80,7 +78,6 @@ fn is_quit_key(key: KeyEvent) -> bool {
     key.is_press() && (is_ctrl_c || matches!(key.code, KeyCode::Char('q') | KeyCode::Esc))
 }
 
-/// Draws the final table and moves the cursor below the rendered lines.
 fn leave_results_on_screen(
     terminal: &mut DefaultTerminal,
     results: &[ServerResult],
@@ -93,7 +90,7 @@ fn leave_results_on_screen(
         let viewport = terminal.get_frame().area();
         terminal.set_cursor_position(Position::new(0, viewport.y + content_height))
     } else {
-        // Write the table into scrollback when its height does not fit in the viewport.
+        // Write the table into scrollback when `content_height` does not fit in `viewport.height`.
         terminal.insert_before(content_height, |buffer| {
             render(results, buffer.area, buffer)
         })?;
@@ -138,7 +135,7 @@ fn render(results: &[ServerResult], area: Rect, buffer: &mut Buffer) {
         .header(header.bold())
         .column_spacing(2);
 
-    // Selecting the latest started row makes `Table` scroll to it if the viewport is shorter.
+    // Selecting the last started row makes `Table` scroll to that row in short viewports.
     let current_test = results.iter().rposition(ServerResult::has_started);
     let mut state = TableState::new().with_selected(current_test);
     StatefulWidget::render(table, table_area, buffer, &mut state);

@@ -1,5 +1,6 @@
-# Runs `cargo test` and builds release binaries for all five targets on `workflow_dispatch` and on
-# pushes of `v*` tags. Tag pushes also publish a GitHub release used by `run.sh` and `run.ps1`.
+# Runs `cargo test --locked --workspace` and builds release binaries of `speedtester` and
+# `speedtester-server` for five targets on `workflow_dispatch` and on pushes of `v*` tags.
+# Tag pushes also publish a GitHub release that `run.sh` and `run.ps1` download from.
 name: Release
 
 on:
@@ -19,7 +20,7 @@ jobs:
       matrix:
         include:
           - { target: x86_64-pc-windows-msvc, runner: windows-latest, extension: .exe }
-          # Linux targets use musl so binaries do not depend on the host distribution's C library.
+          # Linux targets use musl so the binaries do not depend on the host C library.
           - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
           - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
           - { target: x86_64-apple-darwin, runner: macos-15-intel }
@@ -27,8 +28,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      PROGRAM: speedtester-${{ matrix.target }}${{ matrix.extension }}
     steps:
       - uses: actions/checkout@v7
 
@@ -42,18 +41,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
 
       - name: Test
-        run: cargo test --locked --target "${{ matrix.target }}"
+        run: cargo test --locked --workspace --target "${{ matrix.target }}"
 
       - name: Build
         run: |
-          cargo build --locked --release --target "${{ matrix.target }}"
-          cp "target/${{ matrix.target }}/release/speedtester${{ matrix.extension }}" "$PROGRAM"
-          "./$PROGRAM" --version
+          cargo build --locked --release --workspace --target "${{ matrix.target }}"
+          mkdir programs
+          for name in speedtester speedtester-server; do
+            program="programs/$name-${{ matrix.target }}${{ matrix.extension }}"
+            cp "target/${{ matrix.target }}/release/$name${{ matrix.extension }}" "$program"
+            "$program" --version
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.PROGRAM }}
-          path: ${{ env.PROGRAM }}
+          name: programs-${{ matrix.target }}
+          path: programs
           if-no-files-found: error
 
   publish:

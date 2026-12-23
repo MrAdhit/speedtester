@@ -1,4 +1,4 @@
-//! Queries the `speedtest.net` server search API and filters results by place.
+//! Finds servers for a `Place` through the `speedtest.net` server search API.
 
 use std::fmt;
 use std::time::Duration;
@@ -13,24 +13,28 @@ const SEARCH_LIMIT: &str = "100";
 
 const USER_AGENT: &str = concat!("speedtest-client/", env!("CARGO_PKG_VERSION"));
 
-#[derive(Clone, Debug, Deserialize)]
 pub struct Server {
-    /// City name, optionally followed by a comma and region code such as `"New York, NY"`.
-    #[serde(rename = "name")]
-    pub city: String,
-    pub country: String,
-    #[serde(rename = "cc")]
-    pub country_code: String,
+    /// `"{city}, {country_code}"`, or the address string for `Place::Address`.
+    pub location: String,
+    /// Empty for `Place::Address`.
     pub sponsor: String,
-    /// Host name and port in `host:port` format.
+    /// Server address in `host:port` format.
     pub host: String,
 }
 
-impl Server {
-    pub fn location(&self) -> String {
-        format!("{}, {}", self.city, self.country_code)
-    }
+#[derive(Clone, Debug, Deserialize)]
+struct ListedServer {
+    /// City name, optionally followed by `", "` and a region code such as `"New York, NY"`.
+    #[serde(rename = "name")]
+    city: String,
+    country: String,
+    #[serde(rename = "cc")]
+    country_code: String,
+    sponsor: String,
+    host: String,
+}
 
+impl ListedServer {
     fn is_in(&self, place: &str) -> bool {
         let city = self.city.to_lowercase();
         let country = self.country.to_lowercase();
@@ -46,29 +50,61 @@ impl Server {
     }
 }
 
+impl From<ListedServer> for Server {
+    fn from(listed: ListedServer) -> Self {
+        Self {
+            location: format!("{}, {}", listed.city, listed.country_code),
+            sponsor: listed.sponsor,
+            host: listed.host,
+        }
+    }
+}
+
 pub enum Place {
     Closest,
     Named(String),
+    /// Single server in `host:port` format.
+    Address(String),
+}
+
+impl Place {
+    /// Text ending in `:` and a valid `u16` port is treated as `Place::Address` because place
+    /// names contain no colons.
+    pub fn from_argument(text: String) -> Self {
+        let port = text.rsplit_once(':').map(|(_, port)| port.parse::<u16>());
+        match port {
+            Some(Ok(_)) => Self::Address(text),
+            _ => Self::Named(text),
+        }
+    }
 }
 
 impl fmt::Display for Place {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Place::Closest => formatter.write_str("Closest server"),
-            Place::Named(name) => formatter.write_str(name),
+            Place::Named(text) | Place::Address(text) => formatter.write_str(text),
         }
     }
 }
 
-/// Returns servers matching `place` in the order returned by `SEARCH_URL`.
-pub fn find_servers(place: &Place) -> Result<Vec<Server>> {
-    match place {
-        Place::Closest => search(""),
-        Place::Named(name) => find_servers_in(name),
-    }
+/// Returns servers matching `place` in `SEARCH_URL` order, or one `Server` for `Place::Address`.
+pub fn find_servers(place: Place) -> Result<Vec<Server>> {
+    let listed_servers = match place {
+        Place::Closest => search("")?,
+        Place::Named(name) => find_servers_in(&name)?,
+        Place::Address(address) => {
+            return Ok(vec![Server {
+                location: address.clone(),
+                sponsor: String::new(),
+                host: address,
+            }]);
+        }
+    };
+    Ok(listed_servers.into_iter().map(Server::from).collect())
 }
 
-fn find_servers_in(place: &str) -> Result<Vec<Server>> {
+fn find_servers_in(place: &str) -> Result<Vec<ListedServer>> {
     let (search_text, has_more_parts) = match place.split_once(',') {
         Some((first_part, _)) => (first_part.trim(), true),
         None => (place.trim(), false),
@@ -78,14 +114,14 @@ fn find_servers_in(place: &str) -> Result<Vec<Server>> {
     }
 
     let found = search(search_text)?;
-    let in_place: Vec<Server> = found
+    let in_place: Vec<ListedServer> = found
         .iter()
         .filter(|server| server.is_in(place))
         .cloned()
         .collect();
 
-    // Keep the unfiltered API results when a single-part query has no `is_in` match, so alternate
-    // spellings or non-location matches returned by the API still produce candidates.
+    // Keep the unfiltered `found` results when a single-part query has no `is_in` match so
+    // alternate spellings or non-location matches from `SEARCH_URL` still produce candidates.
     let servers = if in_place.is_empty() && !has_more_parts {
         found
     } else {
@@ -97,7 +133,7 @@ fn find_servers_in(place: &str) -> Result<Vec<Server>> {
     Ok(servers)
 }
 
-fn search(text: &str) -> Result<Vec<Server>> {
+fn search(text: &str) -> Result<Vec<ListedServer>> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .user_agent(USER_AGENT)
@@ -118,8 +154,8 @@ fn search(text: &str) -> Result<Vec<Server>> {
 mod tests {
     use super::*;
 
-    fn server(city: &str, country: &str, country_code: &str) -> Server {
-        Server {
+    fn server(city: &str, country: &str, country_code: &str) -> ListedServer {
+        ListedServer {
             city: city.to_owned(),
             country: country.to_owned(),
             country_code: country_code.to_owned(),
@@ -148,5 +184,21 @@ mod tests {
     fn a_country_tells_cities_with_the_same_name_apart() {
         assert!(server("Sydney", "Australia", "AU").is_in("Sydney, AU"));
         assert!(!server("Sydney, NS", "Canada", "CA").is_in("Sydney, AU"));
+    }
+
+    #[test]
+    fn text_with_a_port_is_an_address() {
+        let is_address =
+            |text: &str| matches!(Place::from_argument(text.to_owned()), Place::Address(_));
+        for address in [
+            "speed.example.com:8080",
+            "192.0.2.1:80",
+            "[2001:db8::1]:8080",
+        ] {
+            assert!(is_address(address), "{address} should be an address");
+        }
+        for name in ["Tokyo", "Sydney, AU", "St. Louis", "example.com:http"] {
+            assert!(!is_address(name), "{name} should be a name");
+        }
     }
 }

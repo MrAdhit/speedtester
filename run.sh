@@ -1,6 +1,7 @@
 #!/bin/sh
-# Downloads the latest `speedtester` binary for Linux or macOS (`x86_64` or `aarch64`) into a
-# temporary directory, runs it with any given arguments, and deletes the directory on exit.
+# Downloads the latest `speedtester` release binary for Linux or macOS (`x86_64` or `aarch64`) into
+# a temporary directory, runs the binary with any given arguments, and deletes the directory on
+# exit.
 #
 #   curl -fsSL https://raw.githubusercontent.com/MrAdhit/speedtester/main/run.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/MrAdhit/speedtester/main/run.sh | \
@@ -36,8 +37,8 @@ main() {
     curl -fsSL "$download_url/speedtester-$processor-$system" -o "$program"
     chmod +x "$program"
 
-    # When this script is piped to `sh`, stdin is the script instead of the terminal. Connect stdin
-    # to `/dev/tty` when stdout is a terminal so interactive keys work.
+    # When `run.sh` is piped to `sh`, stdin is the script instead of the terminal. Connect stdin to
+    # `/dev/tty` when stdout is a terminal and `/dev/tty` can be opened so quit keys work.
     if [ -t 1 ] && (: < /dev/tty) 2> /dev/null; then
         "$program" "$@" < /dev/tty
     else
@@ -45,5 +46,5 @@ main() {
     fi
 }
 
-# Call `main` last so a truncated download stops before executing any commands.
+# Call `main` last so a truncated download stops before running any commands.
 main "$@"

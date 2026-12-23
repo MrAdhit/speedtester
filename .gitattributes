@@ -1,2 +1,2 @@
-# Keep LF line endings so POSIX shells can execute shell scripts checked out on Windows.
+# Keep LF line endings so POSIX shells can run shell scripts checked out on Windows.
 *.sh text eol=lf
